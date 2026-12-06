@@ -1,6 +1,8 @@
-# 统一行尾：Windows 批处理必须是 CRLF，否则 cmd 解析出错、窗口一闪就退
-*.bat text eol=crlf
-*.cmd text eol=crlf
+# 批处理文件：必须保持原始字节（GBK 编码 + CRLF），否则下载 zip 后 cmd 解析出错、窗口一闪就退。
+# 注意：这里不能用 "text eol=crlf"，那会把 CRLF 归一化成 LF 存进仓库，
+# GitHub 打包 zip 时拿到的是 LF 版本，chcp 936 与中文注释全部失效。所以按二进制处理。
+*.bat -text
+*.cmd -text
 
 # 源码与文档统一 LF
 *.py text eol=lf
