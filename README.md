@@ -6,6 +6,8 @@
 [![Python 3.12](https://img.shields.io/badge/python-3.12-blue.svg)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%20%2F%2011-0078D6.svg)](#环境要求)
 [![Dependencies](https://img.shields.io/badge/deps-python--docx%20%7C%20opencv%20%7C%20PyAudioWPatch-informational.svg)](requirements.txt)
+[![Release](https://img.shields.io/github/v/release/okfacai520/windows-step-recorder?label=release)](https://github.com/okfacai520/windows-step-recorder/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/okfacai520/windows-step-recorder/total.svg)](https://github.com/okfacai520/windows-step-recorder/releases)
 
 **关键词**：步骤记录器 · Windows 步骤记录器替代 · 自动截图 · 录屏 · 操作教程生成 · Word 图文教程 · 点击位置标注 · 区域录屏 · 系统声音录制 · 屏幕录制 · 软件教程制作 · Steps Recorder · psr.exe alternative · screen recorder · tutorial generator
 
@@ -96,13 +98,19 @@ Windows 自带的「步骤记录器」（`psr.exe`）能自动记录，但它有
 
 ## 快速开始
 
-### 环境要求
+### 方式一：直接下载（不用装 Python）
+
+打开 [Releases](https://github.com/okfacai520/windows-step-recorder/releases/latest)，下载 `windows-step-recorder-v1.0.0.zip`，解压后双击 `启动.bat` 即可。绿色免安装，不写注册表。
+
+### 方式二：从源码运行
+
+#### 环境要求
 
 - Windows 10 / 11
 - Python 3.12（安装时务必勾选 **tcl/tk**，否则界面起不来）
 - 依赖见 `requirements.txt`
 
-### 三步启动
+#### 三步启动
 
 ```bash
 git clone https://github.com/okfacai520/windows-step-recorder.git
