@@ -1,0 +1,92 @@
+步骤记录器 · 源码说明
+==================================================
+
+【文件清单】
+步骤记录器.py     主程序，单文件，约 2200 行，全部逻辑都在这里（无自建包、无隐藏模块）
+启动.bat          日常启动：探测 Python → 检查/补装依赖 → 用 pythonw 无黑框启动
+调试启动.bat      保留控制台，出错能看见报错（改代码时用这个）
+一键菜单.bat      装依赖 / 运行 / 打包 / 打开输出目录
+requirements.txt  依赖清单
+使用说明.txt      给最终用户看的操作手册（功能、快捷键、输出目录）
+
+【运行环境】
+Windows 10/11，Python 3.12（需带 tcl/tk）。
+本机路径：C:\Users\Administrator\AppData\Local\Programs\Python\Python312\python.exe
+装依赖：python -m pip install -r requirements.txt
+
+【代码结构（按从上到下顺序）】
+模块级
+  _get_ocr_engine()       懒加载 Windows 自带 OCR（winsdk，中文引擎），失败返回 None
+  ocr_image_text(img)     对 PIL 图片做本地 OCR，返回文字
+  clean_click_text(t)     清理识别结果（去空格、去开头图标/数字、截断 24 字）
+  new_session_dir()       每场录制新建 输出/录制_年月日_时分秒/，并切换全局 SESSION_DIR
+  log_error(msg)          写 recorder_error.log
+  LocalTextGen            解说文案模板（本地随机取词，不是大模型）
+  is_ctrl_pressed()       查询当前是否按住 Ctrl（用于“Ctrl+左键跳过”）
+  capture_active_window() 抓当前前台窗口（客户区；先抓屏，抓不到再用 PrintWindow）
+  mark_click(img, cx, cy) 在截图里把点击位置圈出来（琥珀色圆环 + 白边 + 四向短线 + 中心点）
+
+  ShortcutWatcher         键盘监听：只在按住 Ctrl/Alt/Win 时记录组合键；同时负责 F9/F10/Esc
+  xml_safe(s)             清洗字符串里的 NUL/控制符，python-docx 只接受合法 XML 字符
+  load_sel_size()/save_sel_size()
+                          读写程序目录的 选区尺寸.json（记住上次选区大小与位置）
+  RegionSelector          全屏半透明框选遮罩：比例约束、框内拖动移动、8 手柄自由缩放、
+                          “固定尺寸”锁定 + 记忆，返回 (x1,y1,x2,y2) 或 None
+  ClipRecorder            区域录像 + 录音：cv2 写 mp4，PyAudioWPatch 采集麦克风/系统环回
+  RegionActionDialog      “截一张图 / 录一段视频 / 取消”三选一的小窗
+  ClipControl             录制中的悬浮条（计时 + 停止 F9），可拖动、宽度按内容算
+  SessionBar              整场录制常驻的置顶控制条（步数 + 停止并导出），可拖动
+  RegionFrame             录制区域外侧的红色边框（4 个窗口拼成，鼠标穿透，不污染画面）
+  DualModeRecorder        主控制器：界面、状态机、事件泵、抓图/录像、导出 Word
+
+【关键实现要点（改代码前务必知道）】
+1. 线程模型：pynput 的鼠标/键盘回调运行在监听线程，那里绝对不能碰 tkinter
+   （连 root.after 都会抛 RuntimeError: main thread is not in main loop）。
+   所有回调只往 self.events 队列 put 事件，主线程 _pump_events 每 60ms 取出来执行。
+   事件类型：click / stop / finish / cancel / shortcut。
+2. 触发时机：鼠标“松开”才触发抓图（on_click 判断 not pressed）。
+   如果在“按下”就弹全屏遮罩，遮罩会抢走松开事件，目标软件的按钮不生效。
+   松开后还会延迟 160ms 再抓，保证截到的是操作生效后的画面。
+3. 主窗口最小化：点开始后 root.iconify()。遮罩/选择框/悬浮条都是独立 Toplevel 且置顶，
+   不要再给它们加 transient() 或 grab_set()——那会让整机输入被吞、窗口被连带隐藏。
+4. 点击对象识别：describe_click(x, y)
+   先 UI Automation（uiautomation）读控件名，只认 Button/Hyperlink/MenuItem 等可点击类型；
+   读不到再对点击处 340×48 的截图做本地 OCR。必须在弹遮罩前调用，否则光标下是遮罩自己。
+5. 录音：用 PyAudioWPatch 的 WASAPI。麦克风与系统环回各开一路流，分别存 wav；
+   有 ffmpeg 时用 filter_complex amix 混音并转 AAC，单路直接 -c:a aac。
+   （soundcard 库在本机会在 default_microphone() 断言崩溃，已弃用。）
+6. 视频：统一 mp4。cv2 先写 mp4v，ffmpeg 存在时转 H.264+AAC。
+7. 输出：SESSION_DIR 下放 step_*.png、clip_*.mp4、clip_*_key.png、操作步骤教程_*.docx。
+8. Word：python-docx。步骤正文只写“步骤 N + 点击对象 + 所在窗口 + 操作解说 + 图片/视频块”，
+   刻意不写时间戳和鼠标坐标。
+9. 文件编码：三个 .bat 必须是 GBK + CRLF 行尾（纯 LF 会让 cmd 解析崩、窗口一闪就退）。
+10. RegionSelector 的几个坑（改这块前必读）：
+   - Tk 里 event.x_root/y_root 与 ImageGrab.grab(bbox) 用同一套屏幕坐标，单显示器直接换算。
+   - 拖动要用“按下记起点、Motion 算新框、松开落定”，并且只响应同一只左键，否则会丢事件。
+   - 手柄命中用坐标判定（_handle_at 返回 n/s/e/w 或四角），不要依赖 Canvas item 的 bind。
+   - 守住比例时先算高再夹屏，越界就按高度反算宽度，否则框会跑到屏幕外。
+   - 半透明遮罩上画的红框会被 alpha 冲淡成粉色；实红边框改用独立 Toplevel +
+     "-transparentcolor" 键控透明，只留 4px 红边，中间透明区鼠标自动穿透。
+   - 遮罩的看门狗只在“从未开始框选且超时”时取消，已有选区绝不自动关。
+11. 点击标注（mark_click）：
+   - 坐标为“图片内像素”。区域/视频截图传 (click - bbox 左上角)；
+     全屏传屏幕坐标；抓窗口必须先按客户区原点换算（capture_active_window.last_rect
+     存的就是客户区左上角的屏幕坐标，不是窗口矩形的）。
+   - PrintWindow 抓到的是客户区内容贴在位图左上角、四周留黑边，必须裁到客户区尺寸，
+     否则标记会整体偏一个标题栏的高度。
+   - 所以现在优先 ImageGrab 抓客户区（像素与屏幕严格对齐），内容全区纯色时再退回 PrintWindow。
+   - 标记色用琥珀 #FFC400 而不是纯红：红按钮上有红圈会糊掉看不见。
+   - 标注在 add_step 存盘前画，所以磁盘上的 png 和 Word 里嵌的图是同一张（已验证哈希一致）。
+
+【已知限制】
+1. 部分带硬件加速/DRM 的窗口抓不到画面，会自动跳过该步，可切“全屏”模式。
+2. 关闭了无障碍的 Electron 应用（如 WorkBuddy）UIA 读不到名字，依赖 OCR；
+   UIA 首次查询后这类应用的树可能才被激活，第二次起就能直接读到控件名。
+3. 多显示器不同缩放比例时，框选坐标可能有轻微偏移。
+4. “电脑声音”录的是系统默认播放设备，默认设备若是虚拟声卡且声音从别处出，会录到静音。
+
+【二次开发建议】
+- 想加“跳过某类窗口”：改 DualModeRecorder._ignored_click / _foreground_is_self。
+- 想改解说文案：改 LocalTextGen 里的模板列表。
+- 想改文档样式：改 DualModeRecorder.stop_rec 里的 docx 组装段（步骤循环在 add_paragraph 一带）。
+- 想加新的步骤类型：在 step_data 里加 dict，并在 stop_rec 的循环里分支渲染。

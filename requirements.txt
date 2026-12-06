@@ -1,0 +1,11 @@
+python-docx
+pynput
+pillow
+pywin32
+opencv-python
+PyAudioWPatch
+numpy
+imageio-ffmpeg
+uiautomation
+winsdk
+pyinstaller

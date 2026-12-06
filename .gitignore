@@ -1,0 +1,33 @@
+# 运行产物
+输出/
+*.docx
+step_*.png
+clip_*.mp4
+clip_*_key.png
+
+# 本机配置与日志
+选区尺寸.json
+recorder_error.log
+
+# 测试临时文件
+_cnt.txt
+_geo.json
+_rawcap.png
+_markedcheck.png
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+build/
+dist/
+*.spec
+.venv/
+venv/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
