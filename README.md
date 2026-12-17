@@ -125,7 +125,7 @@ Windows 自带的「步骤记录器」（`psr.exe`）能自动记录，但它有
 
 ### 方式一：直接下载（不用装 Python）
 
-打开 [Releases](https://github.com/okfacai520/windows-step-recorder/releases/latest)，下载 `windows-step-recorder-v1.0.0.zip`，解压后双击 `启动.bat` 即可。绿色免安装，不写注册表。
+打开 [Releases](https://github.com/okfacai520/windows-step-recorder/releases/latest)，下载 `windows-step-recorder-v1.1.0.zip`，解压后双击 `启动.bat` 即可。绿色免安装，不写注册表。
 
 ### 方式二：从源码运行
 
@@ -330,6 +330,7 @@ Keywords: windows steps recorder alternative, psr.exe replacement, automatic scr
 ## License
 
 [MIT](LICENSE) © okfacai520
+
 
 
 
