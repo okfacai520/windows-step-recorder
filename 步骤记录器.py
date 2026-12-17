@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import messagebox, simpledialog
+from tkinter import messagebox
 from docx import Document
 from docx.shared import Inches, Pt
 from docx.oxml.ns import qn
@@ -16,6 +16,10 @@ import shutil
 import json
 import subprocess
 from PIL import Image, ImageDraw, ImageGrab
+try:
+    from PIL import ImageTk
+except Exception:
+    ImageTk = None
 from datetime import datetime
 from pathlib import Path
 from pynput import mouse, keyboard
@@ -307,11 +311,13 @@ class ShortcutWatcher:
 
     MODS = {"Ctrl", "Alt", "Shift", "Win"}
 
-    def __init__(self, on_shortcut, on_stop_key=None, on_finish_key=None, on_esc_key=None):
+    def __init__(self, on_shortcut, on_stop_key=None, on_finish_key=None, on_esc_key=None,
+                 on_note_key=None):
         self.on_shortcut = on_shortcut
         self.on_stop_key = on_stop_key
         self.on_finish_key = on_finish_key
         self.on_esc_key = on_esc_key
+        self.on_note_key = on_note_key
         self.down = set()
         self.listener = None
         self._last = (None, 0.0)
@@ -365,6 +371,12 @@ class ShortcutWatcher:
         if name == "F10" and self.on_finish_key:
             try:
                 self.on_finish_key()
+            except Exception:
+                pass
+            return
+        if name == "F8" and self.on_note_key:
+            try:
+                self.on_note_key()
             except Exception:
                 pass
             return
@@ -1532,14 +1544,481 @@ class ClipControl(tk.Toplevel):
             self.on_stop()
 
 
+class NotePopup(tk.Toplevel):
+    """随手备注小窗：贴在鼠标旁边，像给这一步贴了张便利贴。
+
+    为什么做成非模态：录制时真正要紧的是把操作做对，不能每一步都被对话框拦住。
+    这个窗不抢流程——写就写，不写点别处就自动收起，字不会丢。
+
+    Enter 保存并收起 · Shift+Enter 换行 · Esc 跳过（不改动原内容）
+    """
+
+    def __init__(self, master, title, initial="", on_done=None,
+                 hint="Enter 保存 · Shift+Enter 换行 · Esc 跳过"):
+        tk.Toplevel.__init__(self, master)
+        self.on_done = on_done
+        self.finished = False
+        self.saved_text = None
+        self.overrideredirect(True)
+        self.attributes("-topmost", True)
+        self.configure(bg="#1377EB")
+
+        wrap = tk.Frame(self, bg="#ffffff")
+        wrap.pack(fill="both", expand=True, padx=1, pady=1)
+
+        head = tk.Frame(wrap, bg="#1377EB")
+        head.pack(fill="x")
+        tk.Label(head, text=title, fg="white", bg="#1377EB",
+                 font=("微软雅黑", 9, "bold")).pack(side="left", padx=8, pady=3)
+        tk.Label(head, text=hint, fg="#cfe3ff", bg="#1377EB",
+                 font=("微软雅黑", 8)).pack(side="right", padx=8)
+
+        self.text = tk.Text(wrap, height=3, width=44, wrap="word",
+                            font=("微软雅黑", 10), relief="flat", bg="#fffdf3",
+                            insertbackground="#1377EB", padx=6, pady=4)
+        self.text.pack(fill="both", expand=True, padx=6, pady=(4, 2))
+        self.text.insert("1.0", initial or "")
+
+        bar = tk.Frame(wrap, bg="#ffffff")
+        bar.pack(fill="x", padx=6, pady=(0, 6))
+        tk.Label(bar, text="留空 = 用自动解说", fg="#999", bg="#ffffff",
+                 font=("微软雅黑", 8)).pack(side="left")
+        tk.Button(bar, text="保存 Enter", command=self._save, relief="flat",
+                  bg="#1377EB", fg="white", font=("微软雅黑", 9, "bold"),
+                  padx=10, pady=1).pack(side="right")
+        tk.Button(bar, text="跳过", command=self._cancel, relief="flat",
+                  bg="#e9ecef", fg="#333", font=("微软雅黑", 9),
+                  padx=8, pady=1).pack(side="right", padx=6)
+
+        self.text.bind("<Return>", self._on_return)
+        self.text.bind("<Shift-Return>", lambda e: None)
+        self.text.bind("<Escape>", lambda e: self._cancel())
+        self.bind("<Escape>", lambda e: self._cancel())
+        self.bind("<FocusOut>", self._on_focus_out)
+
+        self._place_near_cursor()
+        try:
+            self.deiconify()
+            self.lift()
+            self.text.focus_force()
+            self.text.mark_set("insert", "end-1c")
+        except Exception:
+            pass
+        self.after(120, self._keep_focus)
+
+    # ---- 位置：跟着鼠标走，碰到屏幕边缘自动翻到另一侧 ----
+    def _place_near_cursor(self):
+        try:
+            self.update_idletasks()
+            w = max(380, self.winfo_reqwidth())
+            h = max(90, self.winfo_reqheight())
+
+            class _PT(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+            p = _PT()
+            ctypes.windll.user32.GetCursorPos(ctypes.byref(p))
+            sw = ctypes.windll.user32.GetSystemMetrics(0)
+            sh = ctypes.windll.user32.GetSystemMetrics(1)
+            x = p.x + 16
+            y = p.y + 22
+            if x + w > sw - 8:
+                x = max(8, p.x - w - 16)
+            if y + h > sh - 8:
+                y = max(8, p.y - h - 22)
+            self.geometry("%dx%d+%d+%d" % (w, h, int(x), int(y)))
+        except Exception:
+            pass
+
+    def _keep_focus(self):
+        if self.finished:
+            return
+        try:
+            if self.focus_get() is None:
+                self.text.focus_force()
+        except Exception:
+            pass
+
+    def _on_return(self, event):
+        # Shift+Enter 走默认行为（换行），只有裸 Enter 才是保存
+        try:
+            if event.state & 0x0001:
+                return None
+        except Exception:
+            pass
+        self._save()
+        return "break"
+
+    def _on_focus_out(self, event=None):
+        if self.finished:
+            return
+        self.after(180, self._check_focus_gone)
+
+    def _check_focus_gone(self):
+        """焦点离开这个小窗就自动保存并收起——用户点了别处，说明已经写完了。
+        用焦点反查而不是直接判 FocusOut，避免点到自己的按钮也算“离开”。"""
+        if self.finished:
+            return
+        try:
+            f = self.focus_get()
+        except Exception:
+            f = None
+        try:
+            inside = f is not None and str(f).startswith(str(self))
+        except Exception:
+            inside = False
+        if inside:
+            return
+        self._save()
+
+    def _save(self, auto=False):
+        if self.finished:
+            return
+        self.finished = True
+        try:
+            txt = self.text.get("1.0", "end-1c").strip()
+        except Exception:
+            txt = ""
+        self.saved_text = txt
+        try:
+            self.destroy()
+        except Exception:
+            pass
+        if self.on_done:
+            try:
+                self.on_done(txt)
+            except Exception as e:
+                log_error("备注回调失败：%r" % (e,))
+
+    def _cancel(self):
+        if self.finished:
+            return
+        self.finished = True
+        self.saved_text = None
+        try:
+            self.destroy()
+        except Exception:
+            pass
+        if self.on_done:
+            try:
+                self.on_done(None)   # None = 保持原样，不动已有的说明
+            except Exception as e:
+                log_error("备注取消失败：%r" % (e,))
+
+
+class StepEditor(tk.Toplevel):
+    """导出前的步骤清单：逐条补说明、删废步骤、调顺序，确认完再出 Word。
+
+    把“写说明”放在这里而不是每一步都打断，是因为录制时注意力在操作上，
+    停下来对着图再写又快又准；误触产生的废步骤也能顺手删掉。
+    """
+
+    def __init__(self, master, steps, session_dir, build_fn):
+        tk.Toplevel.__init__(self, master)
+        self.steps = steps
+        self.session_dir = session_dir
+        self.build_fn = build_fn
+        self.result = None
+        self.cur = 0
+        self._thumb_ref = None
+        self._big = None
+
+        self.title("导出前确认 · 逐条补说明")
+        self.geometry("900x600")
+        self.minsize(840, 520)
+        try:
+            self.transient(master)
+        except Exception:
+            pass
+        try:
+            self.grab_set()
+        except Exception:
+            pass
+
+        # 底栏必须最先占位：left/right 都是 fill=both、expand=True，
+        # 若先建它们会把整窗吃满，底栏被挤到看不见（导出按钮就等于消失了）
+        foot = tk.Frame(self)
+        foot.pack(side="bottom", fill="x", padx=12, pady=10)
+        tk.Button(foot, text="取消（不导出）", command=self._cancel, width=14).pack(side="right")
+        tk.Button(foot, text="导出 Word（Ctrl+Enter）", command=self._export, width=22,
+                  bg="#00B42A", fg="white", font=("微软雅黑", 10, "bold")).pack(side="right", padx=8)
+        self.status = tk.Label(foot, text="", fg="#666", font=("微软雅黑", 9))
+        self.status.pack(side="left")
+
+        left = tk.Frame(self)
+        left.pack(side="left", fill="y", padx=(10, 4), pady=10)
+        tk.Label(left, text="步骤清单", font=("微软雅黑", 10, "bold")).pack(anchor="w")
+        tk.Label(left, text="★ = 已写自定义说明", font=("微软雅黑", 8), fg="#888").pack(anchor="w", pady=(0, 4))
+        box = tk.Frame(left)
+        box.pack(fill="both", expand=True)
+        sb = tk.Scrollbar(box)
+        sb.pack(side="right", fill="y")
+        self.lst = tk.Listbox(box, width=30, font=("微软雅黑", 10), activestyle="none",
+                              exportselection=False, yscrollcommand=sb.set)
+        self.lst.pack(side="left", fill="both", expand=True)
+        sb.config(command=self.lst.yview)
+        self.lst.bind("<<ListboxSelect>>", self._on_pick)
+
+        bar = tk.Frame(left)
+        bar.pack(fill="x", pady=(6, 0))
+        tk.Button(bar, text="▲", width=3, command=lambda: self._move(-1)).pack(side="left")
+        tk.Button(bar, text="▼", width=3, command=lambda: self._move(1)).pack(side="left", padx=3)
+        tk.Button(bar, text="删除此步", command=self._delete, fg="#c00").pack(side="left", padx=(6, 0))
+
+        right = tk.Frame(self)
+        right.pack(side="left", fill="both", expand=True, padx=(6, 12), pady=10)
+        self.thumb = tk.Label(right, text="", bg="#f1f2f4", fg="#999", height=17)
+        self.thumb.pack(fill="both", expand=True)
+        tk.Label(right, text="这一步的说明（会写进 Word；留空就用自动解说）",
+                 font=("微软雅黑", 9)).pack(anchor="w", pady=(8, 2))
+        self.txt = tk.Text(right, height=4, wrap="word", font=("微软雅黑", 10))
+        self.txt.pack(fill="x")
+        self.txt.bind("<Control-Return>", lambda e: (self._export(), "break")[1])
+        self.auto_lbl = tk.Label(right, text="", fg="#888", font=("微软雅黑", 8),
+                                 justify="left", wraplength=540)
+        self.auto_lbl.pack(anchor="w", pady=(3, 0))
+
+        tools = tk.Frame(right)
+        tools.pack(fill="x", pady=(4, 0))
+        tk.Button(tools, text="恢复自动解说", command=self._reset_note).pack(side="left")
+        tk.Button(tools, text="看大图", command=self._show_big).pack(side="left", padx=6)
+
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        self.bind("<Escape>", lambda e: self._cancel())
+        self.bind("<Control-Up>", lambda e: self._move(-1))
+        self.bind("<Control-Down>", lambda e: self._move(1))
+
+        self._reload_list(select=0)
+
+    # ---------- 列表 ----------
+    def _label(self, i):
+        it = self.steps[i]
+        txt = (it.get("note") or it.get("desc") or "").replace("\n", " ").strip()
+        if len(txt) > 20:
+            txt = txt[:20] + "…"
+        star = "★ " if it.get("note") else "  "
+        return "%2d. %s%s" % (i + 1, star, txt)
+
+    def _reload_list(self, select=0):
+        self.lst.delete(0, "end")
+        for i in range(len(self.steps)):
+            self.lst.insert("end", self._label(i))
+        if self.steps:
+            self.cur = max(0, min(select, len(self.steps) - 1))
+            self.lst.selection_clear(0, "end")
+            self.lst.selection_set(self.cur)
+            self.lst.see(self.cur)
+            self._load(self.cur)
+        else:
+            self.cur = 0
+            self.txt.delete("1.0", "end")
+            self.txt.configure(bg="#ffffff")
+            try:
+                self.thumb.config(image="", text="（已经没有步骤了）")
+            except Exception:
+                pass
+            self._thumb_ref = None
+        self._update_status()
+
+    def _update_status(self):
+        n = len(self.steps)
+        k = sum(1 for s in self.steps if s.get("note"))
+        self.status.config(text="共 %d 步 · %d 步写了说明" % (n, k))
+
+    def _load(self, i):
+        # cur 必须跟着走：否则外部调用（或选中态和 cur 不同步时）改到的会是别的步骤
+        self.cur = i
+        it = self.steps[i]
+        self.txt.delete("1.0", "end")
+        self.txt.insert("1.0", it.get("note", ""))
+        self.txt.configure(bg="#fffdf3" if it.get("note") else "#ffffff")
+        self.auto_lbl.config(text="自动解说：" + (it.get("desc") or "（无）"))
+        self._show_thumb(it)
+        # 选中态必须跟着走：_commit_current 会 delete/insert 列表行，
+        # 那一步会把高亮丢回第一行，出现“正文是第 3 步、高亮在第 1 行”的错位
+        try:
+            self.lst.selection_clear(0, "end")
+            self.lst.selection_set(i)
+            self.lst.see(i)
+        except Exception:
+            pass
+        try:
+            self.txt.focus_set()
+        except Exception:
+            pass
+
+    def _commit_current(self):
+        if not self.steps or not (0 <= self.cur < len(self.steps)):
+            return
+        t = self.txt.get("1.0", "end-1c").strip()
+        self.steps[self.cur]["note"] = t
+        try:
+            self.lst.delete(self.cur)
+            self.lst.insert(self.cur, self._label(self.cur))
+            self.lst.selection_clear(0, "end")
+            self.lst.selection_set(self.cur)
+        except Exception:
+            pass
+        self.txt.configure(bg="#fffdf3" if t else "#ffffff")
+        self._update_status()
+
+    def _on_pick(self, event=None):
+        sel = self.lst.curselection()
+        if not sel or not self.steps:
+            return
+        i = sel[0]
+        if i == self.cur:
+            return
+        self._commit_current()
+        self.cur = i
+        self._load(i)
+
+    def _reindex(self):
+        for n, it in enumerate(self.steps, 1):
+            it["step"] = n
+
+    def _move(self, d):
+        if not self.steps:
+            return
+        self._commit_current()
+        j = self.cur + d
+        if not (0 <= j < len(self.steps)):
+            return
+        self.steps[self.cur], self.steps[j] = self.steps[j], self.steps[self.cur]
+        self._reindex()
+        self._reload_list(select=j)
+
+    def _delete(self):
+        if not self.steps:
+            return
+        if not messagebox.askyesno("删除步骤", "删掉第 %d 步？删了就找不回来了。" % (self.cur + 1), parent=self):
+            return
+        del self.steps[self.cur]
+        self._reindex()
+        self._reload_list(select=min(self.cur, len(self.steps) - 1))
+
+    def _reset_note(self):
+        self.txt.delete("1.0", "end")
+        self._commit_current()
+        if self.steps:
+            self._load(self.cur)
+
+    # ---------- 预览 ----------
+    def _show_thumb(self, it):
+        path = it.get("img") or it.get("keyframe")
+        if not path or not os.path.isfile(path) or ImageTk is None:
+            self._thumb_ref = None
+            try:
+                self.thumb.config(image="", text="（这一步没有图片预览）")
+            except Exception:
+                pass
+            return
+        try:
+            im = Image.open(path)
+            im.thumbnail((540, 330))
+            self._thumb_ref = ImageTk.PhotoImage(im)
+            self.thumb.config(image=self._thumb_ref, text="")
+        except Exception as e:
+            self._thumb_ref = None
+            try:
+                self.thumb.config(image="", text="（预览加载失败）")
+            except Exception:
+                pass
+            log_error("预览加载失败：%r" % (e,))
+
+    def _show_big(self):
+        if not self.steps:
+            return
+        path = self.steps[self.cur].get("img") or self.steps[self.cur].get("keyframe")
+        if not path or not os.path.isfile(path) or ImageTk is None:
+            messagebox.showinfo("没有图片", "这一步没有可看的图片。", parent=self)
+            return
+        try:
+            if self._big is not None and self._big.winfo_exists():
+                self._big.destroy()
+            top = tk.Toplevel(self)
+            self._big = top
+            top.title("第 %d 步 大图" % (self.cur + 1))
+            im = Image.open(path)
+            sw = self.winfo_screenwidth() * 0.9
+            sh = self.winfo_screenheight() * 0.85
+            k = min(sw / im.width, sh / im.height, 1.0)
+            if k < 1.0:
+                im = im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))), Image.LANCZOS)
+            ph = ImageTk.PhotoImage(im)
+            lbl = tk.Label(top, image=ph)
+            lbl.image = ph
+            lbl.pack()
+            top.bind("<Escape>", lambda e: top.destroy())
+        except Exception as e:
+            log_error("大图显示失败：%r" % (e,))
+
+    # ---------- 收尾 ----------
+    def _export(self):
+        if not self.steps:
+            messagebox.showwarning("没有步骤", "清单里没有步骤了。", parent=self)
+            return
+        self._commit_current()
+        try:
+            self.config(cursor="watch")
+            self.update_idletasks()
+        except Exception:
+            pass
+        try:
+            out = self.build_fn(self.steps, self.session_dir)
+        except Exception as e:
+            try:
+                self.config(cursor="")
+            except Exception:
+                pass
+            log_error("导出失败：%r" % (e,))
+            messagebox.showerror("导出失败", "生成 Word 出错：%s" % e, parent=self)
+            return
+        self.result = out
+        try:
+            self.grab_release()
+        except Exception:
+            pass
+        try:
+            self.config(cursor="")
+        except Exception:
+            pass
+        try:
+            ans = messagebox.askyesno("导出完成", "已保存：\n%s\n\n现在打开吗？" % out, parent=self)
+        except Exception:
+            ans = False
+        if ans:
+            try:
+                os.startfile(out)
+            except Exception:
+                pass
+        try:
+            self.destroy()
+        except Exception:
+            pass
+
+    def _cancel(self):
+        self.result = None
+        try:
+            self.grab_release()
+        except Exception:
+            pass
+        try:
+            self.destroy()
+        except Exception:
+            pass
+
+
 class SessionBar(tk.Toplevel):
     """整场录制期间常驻的置顶控制条：实时显示步数 + 「停止并导出」按钮。
     这样不按快捷键、也能用鼠标点着停；挡内容时整条可拖动。"""
 
-    def __init__(self, master, on_stop, get_count):
+    def __init__(self, master, on_stop, get_count, on_note=None, get_note_count=None):
         tk.Toplevel.__init__(self, master)
         self.on_stop = on_stop
         self.get_count = get_count
+        self.on_note = on_note
+        self.get_note_count = get_note_count
         self.finished = False
         self.overrideredirect(True)
         self.attributes("-topmost", True)
@@ -1550,10 +2029,15 @@ class SessionBar(tk.Toplevel):
                             font=("微软雅黑", 9, "bold"), cursor="fleur")
         self.lbl.pack(side="left", padx=(10, 8), pady=7)
 
+        if on_note is not None:
+            tk.Button(self, text="写说明 F8", command=self._click_note,
+                      bg="#1377EB", fg="white", font=("微软雅黑", 9, "bold"),
+                      relief="flat", cursor="hand2", padx=8).pack(side="left", pady=6)
+
         self.btn = tk.Button(self, text="停止并导出 F10", command=self._click_stop,
                              bg="#dc3545", fg="white", font=("微软雅黑", 9, "bold"),
                              relief="flat", cursor="hand2", padx=8)
-        self.btn.pack(side="left", padx=(0, 10), pady=6)
+        self.btn.pack(side="left", padx=(6, 10), pady=6)
 
         self._drag = None
         for w in (self, self.lbl):
@@ -1567,6 +2051,17 @@ class SessionBar(tk.Toplevel):
         except Exception:
             pass
         self.after(300, self._tick)
+
+    def _click_note(self):
+        now = time.time()
+        if now - getattr(self, "_last_note_click", 0) < 0.4:
+            return
+        self._last_note_click = now
+        if self.on_note:
+            try:
+                self.on_note()
+            except Exception as e:
+                log_error("打开备注失败：%r" % (e,))
 
     def _click_stop(self):
         # 双击防误触
@@ -1600,7 +2095,8 @@ class SessionBar(tk.Toplevel):
             return
         try:
             n = self.get_count() if self.get_count else 0
-            self.lbl.config(text="● 记录中 %d 步" % n)
+            m = self.get_note_count() if self.get_note_count else 0
+            self.lbl.config(text="● 记录中 %d 步" % n + (" · 说明 %d" % m if m else ""))
         except Exception:
             pass
         self.after(500, self._tick)
@@ -1692,6 +2188,11 @@ class DualModeRecorder:
         self.frame = None
         self.session_bar = None
         self.events = queue.Queue()
+        # 备注相关：note_popup 同一时刻只允许一个；pending_note 是“还没截到第一步就先写的话”
+        self.note_popup = None
+        self.pending_note = ""
+        self.last_docx = None
+        self.last_session = None
 
         tk.Label(root, text="高质量多模式步骤记录器", font=("微软雅黑", 15, "bold")).pack(pady=8)
 
@@ -1718,7 +2219,15 @@ class DualModeRecorder:
         self.chk_shortcut = tk.Checkbutton(root, text="同时记录快捷键（只记组合键，不记录打字内容）", variable=self.shortcut_var)
         self.chk_shortcut.pack(pady=2)
 
-        self.tip_label = tk.Label(root, text="模式1：Ctrl+左键跳过；模式2/3：点击先生效、再弹框选，框选后按 Esc 跳过\n模式3：框选后可选截图或录像，录像按 F9 结束\n任何时候按 F10 = 结束并导出 Word（右下角控制条也能点停止）", font=("微软雅黑", 9), fg="#444", justify="left", wraplength=660)
+        # 说明是可选动作：想写在任意时刻按 F8；不想写就什么都不用做。
+        # 这个开关只管“区域模式截完要不要自动把说明框递到你面前”，关掉就纯按需。
+        self.auto_note_var = tk.BooleanVar(value=True)
+        self.chk_auto_note = tk.Checkbutton(
+            root, text="区域模式截完自动弹说明框（关掉就只按 F8 手动写）",
+            variable=self.auto_note_var)
+        self.chk_auto_note.pack(pady=2)
+
+        self.tip_label = tk.Label(root, text="模式1：Ctrl+左键跳过某一步\n模式2/3：点击先生效、再弹框选，框选后按 Esc 跳过\n模式3：框选后可截图或录像，录像按 F9 结束\nF8 = 给当前这一步写说明（可写可不写）；F10 = 结束并导出 Word\n停止后还能在清单里逐条补说明、删废步骤，再出 Word", font=("微软雅黑", 9), fg="#444", justify="left", wraplength=700)
         self.tip_label.pack(pady=4)
 
         self.status_label = tk.Label(root, text="当前状态：未录制，已记录：0 步", font=("微软雅黑", 10), fg="#228822")
@@ -1733,8 +2242,19 @@ class DualModeRecorder:
         self.btn_stop = tk.Button(root, text="结束并导出 Word", command=self.stop_rec, width=30, height=2, bg="#1377EB", fg="white", font=("微软雅黑", 11), state=tk.DISABLED)
         self.btn_stop.pack(pady=4)
 
+        self.btn_edit = tk.Button(root, text="编辑说明并重新导出", command=self.edit_and_export,
+                                  width=30, font=("微软雅黑", 10), state=tk.DISABLED)
+        self.btn_edit.pack(pady=4)
+
         self.btn_clear = tk.Button(root, text="清空全部步骤记录", command=self.clear_all, width=30, font=("微软雅黑", 10))
         self.btn_clear.pack(pady=6)
+
+        # 窗口高度按内容自适应：多了一行“说明开关”后固定 620 会把底部按钮切掉
+        self.root.update_idletasks()
+        need_w = max(760, self.root.winfo_reqwidth())
+        need_h = self.root.winfo_reqheight()
+        self.root.geometry("%dx%d" % (need_w, need_h))
+        self.root.resizable(False, False)
 
         # 界面线程的事件泵：监听线程只投递，所有界面操作都在这里做
         self.root.after(60, self._pump_events)
@@ -1769,8 +2289,13 @@ class DualModeRecorder:
             return
         self.recording = True
         self.step_data.clear()
+        self.pending_note = ""
         self.last_capture_time = 0
         self.busy = False
+        try:
+            self.btn_edit.config(state=tk.DISABLED)
+        except Exception:
+            pass
         self.btn_start.config(state=tk.DISABLED, bg="#95E8A7")
         self.btn_stop.config(state=tk.NORMAL, text="■ 停止并导出 Word（F10）", bg="#dc3545")
         # 本次录制单独建目录，图片/视频/Word 都放在里面
@@ -1788,18 +2313,21 @@ class DualModeRecorder:
         rec_sc = self.on_shortcut if self.shortcut_var.get() else None
         self.kb = ShortcutWatcher(rec_sc, on_stop_key=self.hotkey_stop,
                                   on_finish_key=self.hotkey_finish,
-                                  on_esc_key=self.hotkey_cancel)
+                                  on_esc_key=self.hotkey_cancel,
+                                  on_note_key=self.hotkey_note)
         self.kb.start()
         # 常驻控制条：不按快捷键也能用鼠标点“停止并导出”
         try:
             if self.session_bar is not None:
                 self.session_bar.close()
             self.session_bar = SessionBar(self.root, on_stop=self.stop_rec,
-                                          get_count=lambda: len(self.step_data))
+                                          get_count=lambda: len(self.step_data),
+                                          on_note=self.open_note,
+                                          get_note_count=lambda: sum(1 for s in self.step_data if s.get("note")))
         except Exception:
             self.session_bar = None
         self.root.iconify()
-        self._toast("已开始记录 · 右下角点“停止并导出”或按 F10")
+        self._toast("已开始记录 · F8 可给当前步骤写说明 · F10 结束导出")
 
     def on_mouse_click(self, x, y, button, pressed):
         # 关键：只在“松开”时触发。若在按下瞬间就弹出全屏遮罩，
@@ -1859,6 +2387,9 @@ class DualModeRecorder:
                         self.emergency_cancel()
                     elif kind == "shortcut":
                         self.add_shortcut(payload)
+                    elif kind == "note":
+                        if self.recording:
+                            self.open_note()
                 except Exception as e:
                     log_error("事件处理失败(%s)：%r" % (kind, e))
                     self.busy = False
@@ -1882,6 +2413,10 @@ class DualModeRecorder:
     # 下面三个由监听线程调用，只投递事件，不碰界面
     def hotkey_stop(self):
         self.events.put(("stop", None))
+
+    def hotkey_note(self):
+        """F8：给“最近一步”补说明，不打断操作"""
+        self.events.put(("note", None))
 
     def hotkey_finish(self):
         """F10：不管窗口在哪，结束整场录制并导出 Word"""
@@ -2023,8 +2558,94 @@ class DualModeRecorder:
         except Exception as e:
             log_error("快捷键记录失败：%r" % e)
 
+    # ---------- 备注：录制中补一句，导出前还能改 ----------
+    def open_note(self, target=None):
+        """F8 / 控制条按钮：给刚截完的那一步写说明。
+
+        target=None 时挂在最后一步上；还没截到任何图时先存起来，等第一步生成再贴上去。
+        已经开着一个备注窗就不再叠第二个，只把它提到前面。
+        """
+        if getattr(self, "_closing", False):
+            return
+        if self.note_popup is not None:
+            try:
+                self.note_popup.lift()
+                self.note_popup.text.focus_force()
+            except Exception:
+                pass
+            return
+        if target is None:
+            target = len(self.step_data)
+        if target > 0 and target <= len(self.step_data):
+            initial = self.step_data[target - 1].get("note", "")
+            title = "说明 · 第 %d 步" % target
+        else:
+            target = 0
+            initial = self.pending_note
+            title = "说明 · 写进下一步"
+        try:
+            pop = NotePopup(self.root, title, initial,
+                            on_done=lambda t: self._note_done(target, t))
+            self.note_popup = pop
+        except Exception as e:
+            log_error("备注窗创建失败：%r" % (e,))
+            self.note_popup = None
+
+    def _note_done(self, target, text):
+        self.note_popup = None
+        if text is None:          # Esc / 点“跳过”：保持原样
+            return
+        if target == 0:
+            self.pending_note = text
+        elif 1 <= target <= len(self.step_data):
+            self.step_data[target - 1]["note"] = text
+        self._refresh_counts()
+        if text:
+            if target:
+                self._toast("已写说明 · 第 %d 步" % target, 1600)
+            else:
+                self._toast("说明已存，会写进下一步", 1600)
+
+    def _auto_note(self):
+        """区域模式截完自动递说明框——只有勾了开关才弹；不勾就纯按需 F8。"""
+        try:
+            if not self.auto_note_var.get():
+                return
+        except Exception:
+            pass
+        self.open_note(len(self.step_data))
+
+    def commit_note_popup(self):
+        """把还开着的备注窗收掉并保存，避免截下一张图时把它截进去、也避免漏字"""
+        pop = self.note_popup
+        if pop is None:
+            return
+        try:
+            if pop.winfo_exists():
+                pop._save()
+        except Exception:
+            try:
+                pop.destroy()
+            except Exception:
+                pass
+            self.note_popup = None
+
+    def _refresh_counts(self):
+        n = len(self.step_data)
+        k = sum(1 for s in self.step_data if s.get("note"))
+        state = "录制中" if self.recording else "未录制"
+        txt = "当前状态：%s，已记录：%d 步" % (state, n)
+        if k:
+            txt += "，其中 %d 步写了说明" % k
+        try:
+            self.status_label.config(text=txt)
+        except Exception:
+            pass
+
     def do_capture(self, click_x, click_y):
         try:
+            # 先把还开着的备注收掉：既保证截不到它，也保证字已经存进上一步
+            self.commit_note_popup()
             mode = self.mode.get()
             # 必须在弹遮罩之前问清楚“点的是什么”，否则光标下就变成我们自己的遮罩了
             target = self.describe_click(click_x, click_y)
@@ -2067,8 +2688,6 @@ class DualModeRecorder:
                     self.busy = False
                     return
                 mark = (click_x - bbox[0], click_y - bbox[1])
-                user_text = simpledialog.askstring("步骤解说", "可修改本次说明，直接回车使用默认文案", initialvalue=final_text)
-                final_text = user_text if user_text else final_text
 
             self.add_step({
                 "type": "image",
@@ -2082,6 +2701,10 @@ class DualModeRecorder:
                 "win_title": target.get("win_title", "")
             })
             self.busy = False
+            # 模式2 本来就要写“自定义解说”，截完直接把说明窗贴在光标旁，不拦流程；
+            # 勾掉上面的开关就完全不弹，纯按 F8 写
+            if mode == "region":
+                self._auto_note()
         except Exception as e:
             log_error("截图记录失败：%r" % e)
             self.busy = False
@@ -2149,19 +2772,18 @@ class DualModeRecorder:
         if img is None:
             return
         default_text = LocalTextGen.get_default()
-        user_text = simpledialog.askstring("步骤解说", "可修改本次说明，直接回车使用默认文案", initialvalue=default_text)
-        final_text = user_text if user_text else default_text
         self.add_step({
             "type": "image",
             "time": time.strftime("%Y-%m-%d %H:%M:%S"),
             "pos": "X:%s, Y:%s" % (click_x, click_y),
             "img_path": img,
             "mark": (click_x - bbox[0], click_y - bbox[1]),
-            "desc": final_text,
+            "desc": default_text,
             "clicked": target.get("clicked", ""),
             "clicked_from": target.get("clicked_from", ""),
             "win_title": target.get("win_title", "")
         })
+        self._auto_note()
 
     def finish_clip(self):
         if getattr(self, "_finishing", False):
@@ -2199,11 +2821,6 @@ class DualModeRecorder:
                 return
 
             default_text = LocalTextGen.get_default()
-            user_text = simpledialog.askstring(
-                "片段解说",
-                "本段%s，时长 %ss\n可修改说明，回车用默认" % ("视频" if result else "", result.get("duration", 0)),
-                initialvalue=default_text)
-            final_text = user_text if user_text else default_text
 
             if self.clip.audio_error:
                 messagebox.showwarning("录音未生效", self.clip.audio_error)
@@ -2217,11 +2834,13 @@ class DualModeRecorder:
                 "keyframe": result.get("keyframe"),
                 "duration": result.get("duration", 0),
                 "audio_source": result.get("audio_source", ""),
-                "desc": final_text,
+                "desc": default_text,
                 "clicked": (getattr(self, "record_target", None) or {}).get("clicked", ""),
                 "clicked_from": (getattr(self, "record_target", None) or {}).get("clicked_from", ""),
                 "win_title": (getattr(self, "record_target", None) or {}).get("win_title", "")
             })
+            # 录完一段，顺手给这段写说明（不勾自动弹就不会打扰）
+            self._auto_note()
         except Exception as e:
             log_error("片段收尾失败：%r" % e)
         finally:
@@ -2248,8 +2867,12 @@ class DualModeRecorder:
             path = os.path.join(SAVE_FOLDER, fname)
             img.save(path)
             data["img"] = path
+        # 先按 F8 写的话，贴在刚生成的这一步上
+        if self.pending_note:
+            data["note"] = self.pending_note
+            self.pending_note = ""
         self.step_data.append(data)
-        self.status_label.config(text="当前状态：录制中，已记录：%d 步" % len(self.step_data))
+        self._refresh_counts()
 
     @staticmethod
     def add_hyperlink(paragraph, url, text):
@@ -2299,68 +2922,133 @@ class DualModeRecorder:
             self.reset_ui()
             return
 
-        try:
-            doc = Document()
-            style = doc.styles["Normal"]
-            style.font.name = "微软雅黑"
-            style._element.rPr.rFonts.set(qn("w:eastAsia"), "微软雅黑")
-            doc.add_heading("操作步骤教程", 0)
-            mode_name_map = {
-                "auto_win": "全自动-抓取当前活动窗口",
-                "auto_full": "全自动-全屏截图",
-                "region": "区域框选截图（支持自定义解说）",
-                "region_video": "区域截图 / 区域录像"
-            }
-            used = []
-            for it in self.step_data:
-                nm = mode_name_map.get(it.get("mode", self.mode.get()), "")
-                if nm and nm not in used:
-                    used.append(nm)
-            doc.add_paragraph("录制模式：" + ("、".join(used) if used else mode_name_map.get(self.mode.get(), "")))
-            doc.add_paragraph("总步骤数量：%d 步" % len(self.step_data))
-
-            for item in self.step_data:
-                # 教程正文只要“第几步 + 点了什么 + 图 + 解说”，
-                # 时间戳、鼠标坐标属于录制元信息，对看教程的人没用，不写进去
-                hp = doc.add_paragraph()
-                hr = hp.add_run("步骤 %s" % xml_safe(item.get("step", "?")))
-                hr.bold = True
-                hr.font.size = Pt(12)
-                ck = xml_safe(item.get("clicked"))
-                wt = xml_safe(item.get("win_title"))
-                if ck:
-                    src_note = "（自动识别）" if item.get("clicked_from") == "识别" else ""
-                    doc.add_paragraph("点击对象：「%s」%s" % (ck, src_note))
-                elif wt:
-                    doc.add_paragraph("操作窗口：" + wt)
-                if wt and ck:
-                    doc.add_paragraph("所在窗口：" + wt)
-                doc.add_paragraph("操作解说：" + xml_safe(item.get("desc")))
-                if item.get("type") == "image" or (item.get("type") == "shortcut" and item.get("img")):
-                    try:
-                        p = doc.add_paragraph()
-                        run = p.add_run()
-                        run.add_picture(item["img"], width=Inches(5.6))
-                        p.alignment = 1
-                    except Exception:
-                        doc.add_paragraph("【图片加载失败】")
-                else:
-                    self._write_video_block(doc, item)
-                doc.add_paragraph("")
-
-            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            out_path = os.path.join(SESSION_DIR, "操作步骤教程_%s.docx" % stamp)
-            _i = 1
-            while os.path.exists(out_path):
-                out_path = os.path.join(SESSION_DIR, "操作步骤教程_%s_%d.docx" % (stamp, _i))
-                _i += 1
-                _i += 1
-            doc.save(out_path)
-            messagebox.showinfo("完成", "教程已保存：\n" + os.path.abspath(out_path))
-        except Exception as e:
-            log_error("导出失败：%r" % e)
-            messagebox.showerror("导出失败", "生成 Word 异常：%s" % e)
+        # 还开着的备注先收掉，别漏字
+        self.commit_note_popup()
+        self.last_session = SESSION_DIR
+        # 先给一份清单：逐条补说明、删掉误触的废步骤，确认完再出 Word
+        self._open_editor(first_run=True)
         self.reset_ui()
+
+    def edit_and_export(self):
+        """主界面按钮：对上一次记录再改一遍、再导一份 Word"""
+        if self.recording:
+            messagebox.showinfo("正在录制", "先按 F10 结束录制。")
+            return
+        if not self.step_data:
+            messagebox.showinfo("还没有记录", "先录一场，再回来改。")
+            return
+        self.commit_note_popup()
+        self._open_editor(first_run=False)
+
+    def _open_editor(self, first_run=False):
+        try:
+            ed = StepEditor(self.root, self.step_data, SESSION_DIR, build_fn=self.build_docx)
+        except Exception as e:
+            log_error("步骤清单打开失败：%r" % (e,))
+            messagebox.showerror("打开失败", "步骤清单打不开：%s" % e)
+            return
+        try:
+            self.root.deiconify()
+        except Exception:
+            pass
+        self.root.wait_window(ed)
+        if ed.result:
+            self.last_docx = ed.result
+        # 取消导出也保留数据：主界面那个按钮还能接着改、接着导
+        try:
+            self.btn_edit.config(state=tk.NORMAL if self.step_data else tk.DISABLED)
+        except Exception:
+            pass
+
+    def build_docx(self, steps, session_dir):
+        """把步骤清单渲染成 Word，返回文件路径。
+
+        有自定义说明就写自定义说明，没有就退回自动解说；
+        同时把整份清单落成 steps.json，Word 出问题还能照着它重出。
+        """
+        doc = Document()
+        style = doc.styles["Normal"]
+        style.font.name = "微软雅黑"
+        style._element.rPr.rFonts.set(qn("w:eastAsia"), "微软雅黑")
+        doc.add_heading("操作步骤教程", 0)
+        mode_name_map = {
+            "auto_win": "全自动-抓取当前活动窗口",
+            "auto_full": "全自动-全屏截图",
+            "region": "区域框选截图（支持自定义解说）",
+            "region_video": "区域截图 / 区域录像",
+            "shortcut": "快捷键记录"
+        }
+        used = []
+        for it in steps:
+            nm = mode_name_map.get(it.get("mode", ""), "")
+            if nm and nm not in used:
+                used.append(nm)
+        doc.add_paragraph("录制模式：" + ("、".join(used) if used else "未标注"))
+        doc.add_paragraph("总步骤数量：%d 步" % len(steps))
+        noted = sum(1 for it in steps if (it.get("note") or "").strip())
+        if noted:
+            doc.add_paragraph("其中带自定义说明：%d 步" % noted)
+
+        for item in steps:
+            # 教程正文只要“第几步 + 点了什么 + 图 + 说明”，
+            # 时间戳、鼠标坐标属于录制元信息，对看教程的人没用，不写进去
+            hp = doc.add_paragraph()
+            hr = hp.add_run("步骤 %s" % xml_safe(item.get("step", "?")))
+            hr.bold = True
+            hr.font.size = Pt(12)
+            ck = xml_safe(item.get("clicked"))
+            wt = xml_safe(item.get("win_title"))
+            if ck:
+                src_note = "（自动识别）" if item.get("clicked_from") == "识别" else ""
+                doc.add_paragraph("点击对象：「%s」%s" % (ck, src_note))
+            elif wt:
+                doc.add_paragraph("操作窗口：" + wt)
+            if wt and ck:
+                doc.add_paragraph("所在窗口：" + wt)
+            note = xml_safe(item.get("note"))
+            desc = xml_safe(item.get("desc"))
+            doc.add_paragraph("操作解说：" + (note if note else desc))
+            if item.get("type") == "image" or (item.get("type") == "shortcut" and item.get("img")):
+                try:
+                    p = doc.add_paragraph()
+                    run = p.add_run()
+                    run.add_picture(item["img"], width=Inches(5.6))
+                    p.alignment = 1
+                except Exception:
+                    doc.add_paragraph("【图片加载失败】")
+            else:
+                self._write_video_block(doc, item)
+            doc.add_paragraph("")
+
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        out_path = os.path.join(session_dir, "操作步骤教程_%s.docx" % stamp)
+        _i = 1
+        while os.path.exists(out_path):
+            out_path = os.path.join(session_dir, "操作步骤教程_%s_%d.docx" % (stamp, _i))
+            _i += 1
+        doc.save(out_path)
+
+        # 清单留档：以后想改措辞、重出 Word，不用重录
+        try:
+            dump = []
+            for it in steps:
+                d = {k: it.get(k) for k in
+                     ("step", "type", "time", "desc", "note", "clicked",
+                      "clicked_from", "win_title", "duration", "audio_source", "mode")}
+                for k in ("img", "video", "audio", "keyframe"):
+                    p = it.get(k)
+                    if p:
+                        try:
+                            d[k] = os.path.relpath(p, session_dir)
+                        except Exception:
+                            d[k] = p
+                dump.append(d)
+            with open(os.path.join(session_dir, "steps.json"), "w", encoding="utf-8") as f:
+                json.dump(dump, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            log_error("步骤清单写入失败：%r" % (e,))
+
+        return out_path
 
     def _write_video_block(self, doc, item):
         # 首帧作为封面图
@@ -2430,11 +3118,13 @@ class DualModeRecorder:
             pass
         self.btn_start.config(state=tk.NORMAL, bg="#00B42A")
         self.btn_stop.config(state=tk.DISABLED, text="结束并导出 Word", bg="#1377EB")
-        self.status_label.config(text="当前状态：未录制，已记录：0 步")
+        self.btn_edit.config(state=tk.NORMAL if self.step_data else tk.DISABLED)
+        self.status_label.config(text="当前状态：未录制，已记录：%d 步" % len(self.step_data))
         self.path_label.config(text="输出根目录：" + OUTPUT_ROOT + "（每场录制自动新建子目录）")
 
     def clear_all(self):
         self.step_data.clear()
+        self.btn_edit.config(state=tk.DISABLED)
         self.status_label.config(text="当前状态：未录制，已记录：0 步")
         messagebox.showinfo("完成", "所有步骤记录已清空。")
 

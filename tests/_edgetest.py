@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """真鼠标：拖角/拖边改大小，确认红边框不抢鼠标"""
 import os, sys, time, ctypes
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 u = ctypes.windll.user32
 import tkinter as tk

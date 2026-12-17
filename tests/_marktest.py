@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """点击标注测试：单元 + 区域截图 + 全屏 + 抓窗口 三种真实路径"""
 import os, sys, time, ctypes, glob, json
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 import tkinter as tk
 from PIL import Image, ImageGrab
@@ -14,15 +14,19 @@ def check(name, ok, extra=""):
     else:  F += 1; print("  [FAIL] %s  %s" % (name, extra), flush=True)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PROJ = os.path.join(HERE, "_out")
-os.makedirs(PROJ, exist_ok=True)
+R.new_session_dir()   # 必须用全新场目录，否则会读到上一次残留的 step_*.png
+for _old in glob.glob(os.path.join(R.SAVE_FOLDER, "step_*.png")):
+    try:
+        os.remove(_old)
+    except Exception:
+        pass
+PROJ = r"C:\Users\Administrator\Doubao\chats\2026-12-03\new-chat"
 
 # 把弹窗全部替换成“记录”，否则会卡住主循环
 ERRS = []
 R.messagebox.showinfo = lambda *a, **k: ERRS.append(("info", a))
 R.messagebox.showwarning = lambda *a, **k: ERRS.append(("warn", a))
 R.messagebox.showerror = lambda *a, **k: ERRS.append(("error", a))
-R.simpledialog.askstring = lambda *a, **k: None
 
 
 def has_red_near(img, x, y, r=26):
@@ -95,7 +99,7 @@ while app.busy and time.time() - t0 < 15:
     root.update(); time.sleep(0.03)
 root.update()
 
-imgs = sorted(glob.glob(os.path.join(R.SAVE_FOLDER, "step_*.png")))
+imgs = sorted(glob.glob(os.path.join(R.SAVE_FOLDER, "step_*.png")), key=os.path.getmtime)
 check("生成了截图", bool(imgs), imgs[-1] if imgs else None)
 if imgs:
     im = Image.open(imgs[-1])
@@ -112,7 +116,7 @@ t0 = time.time()
 while app.busy and time.time() - t0 < 20:
     root.update(); time.sleep(0.03)
 root.update()
-imgs = sorted(glob.glob(os.path.join(R.SAVE_FOLDER, "step_*.png")))
+imgs = sorted(glob.glob(os.path.join(R.SAVE_FOLDER, "step_*.png")), key=os.path.getmtime)
 last = imgs[-1]
 im = Image.open(last)
 check("全屏图比区域图大", im.size[0] > 1000, im.size)
@@ -169,7 +173,7 @@ t0 = time.time()
 while app.busy and time.time() - t0 < 20:
     root.update(); time.sleep(0.03)
 root.update()
-imgs = sorted(glob.glob(os.path.join(R.SAVE_FOLDER, "step_*.png")))
+imgs = sorted(glob.glob(os.path.join(R.SAVE_FOLDER, "step_*.png")), key=os.path.getmtime)
 im = Image.open(imgs[-1])
 win = win32gui.GetWindowRect(hwnd)
 cw, ch = win32gui.GetClientRect(hwnd)[2:]
@@ -192,3 +196,4 @@ except Exception: pass
 print("=" * 60)
 print("通过 %d，失败 %d" % (P, F))
 sys.exit(1 if F else 0)
+

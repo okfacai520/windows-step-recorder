@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """真实鼠标操作框选：验证遮罩能收到拖动、实红边框不挡鼠标"""
 import os, sys, time, ctypes
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 u = ctypes.windll.user32
 import tkinter as tk
@@ -73,7 +73,7 @@ check("尺寸没变", (sel.sel[2]-sel.sel[0], sel.sel[3]-sel.sel[1]) == (before[
 from PIL import ImageGrab
 full = ImageGrab.grab()
 x1, y1, x2, y2 = sel.sel
-out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_out_选框.png")
+out = r"C:\Users\Administrator\Doubao\chats\2026-12-03\new-chat\选框实红边框.png"
 full.crop((max(0, x1 - 50), max(0, y1 - 50), min(full.width, x2 + 50), min(full.height, y2 + 50))).save(out)
 print("   已保存实拍:", out)
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """端到端回归：真点击 → 选区 → 截图/录像 → 导出 Word（三模式，含耗时监控）"""
 import os, sys, json, time, ctypes, subprocess, glob
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 u = ctypes.windll.user32
 import tkinter as tk
@@ -23,7 +23,6 @@ INFOS, WARNS, ERRS = [], [], []
 R.messagebox.showinfo = lambda t, m, **k: INFOS.append((t, m))
 R.messagebox.showwarning = lambda t, m, **k: WARNS.append((t, m))
 R.messagebox.showerror = lambda t, m, **k: ERRS.append((t, m))
-R.simpledialog.askstring = lambda *a, **k: None
 
 class MI(ctypes.Structure):
     _fields_ = [("dx", ctypes.c_long), ("dy", ctypes.c_long), ("mouseData", ctypes.c_ulong),
@@ -78,6 +77,11 @@ check("找到目标窗口并置前", bool(hwnd_t) and focus(hwnd_t), hwnd_t)
 root = tk.Tk()
 app = R.DualModeRecorder(root)
 root.update()
+# 新版停止后会先弹“导出前清单”（模态），自动化里跳过它，直接渲染 Word；
+# 清单窗本身由 _notetest.py 覆盖
+app._open_editor = lambda first_run=False: app.build_docx(app.step_data, R.SESSION_DIR)
+# 关掉区域模式的自动说明框，保持本测试的点击节奏可预测（弹窗行为见 _notetest.py）
+app.auto_note_var.set(False)
 
 def drive_sel(timeout=12, drag=None):
     """等选区窗口出现：有预设框就直接确认，没有就按 drag 拖一个"""

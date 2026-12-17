@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """RegionSelector 全功能测试：比例 / 移动 / 自由缩放 / 固定尺寸 / 记忆 / 确认取消"""
 import os, sys, json, time, ctypes
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
 import tkinter as tk
 import 步骤记录器 as R

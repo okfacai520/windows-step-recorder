@@ -9,7 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/okfacai520/windows-step-recorder?label=release)](https://github.com/okfacai520/windows-step-recorder/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/okfacai520/windows-step-recorder/total.svg)](https://github.com/okfacai520/windows-step-recorder/releases)
 
-**关键词**：步骤记录器 · Windows 步骤记录器替代 · 自动截图 · 录屏 · 操作教程生成 · Word 图文教程 · 点击位置标注 · 区域录屏 · 系统声音录制 · 屏幕录制 · 软件教程制作 · Steps Recorder · psr.exe alternative · screen recorder · tutorial generator
+**关键词**：步骤记录器 · Windows 步骤记录器替代 · 自动截图 · 录屏 · 操作教程生成 · Word 图文教程 · 点击位置标注 · 截图配文字说明 · 步骤备注 · 区域录屏 · 系统声音录制 · 屏幕录制 · 软件教程制作 · Steps Recorder · psr.exe alternative · screenshot with notes · screen recorder · tutorial generator
 
 ---
 
@@ -20,6 +20,7 @@
 - [和 Win11 自带步骤记录器的区别](#和-win11-自带步骤记录器的区别)
 - [功能](#功能)
 - [点击位置标注](#点击位置标注)
+- [截图后写说明（可写可不写）](#截图后写说明可写可不写)
 - [快速开始](#快速开始)
 - [四种录制模式](#四种录制模式)
 - [框选遮罩：固定尺寸、比例、拖动](#框选遮罩固定尺寸比例拖动)
@@ -29,6 +30,7 @@
 - [技术实现](#技术实现)
 - [常见问题 FAQ](#常见问题-faq)
 - [测试](#测试)
+- [更新日志](#更新日志)
 - [相关项目](#相关项目)
 - [License](#license)
 
@@ -95,6 +97,29 @@ Windows 自带的「步骤记录器」（`psr.exe`）能自动记录，但它有
 用琥珀色而不是红色，是因为红色按钮上红圈会糊掉、完全看不见：
 
 ![浅色背景上的标注](assets/标注_区域截图.png)
+
+## 截图后写说明（可写可不写）
+
+自动解说够用的时候，一句话都不用写；要写的时候，也别让它打断你手上的操作。所以说明做成了三层，随时补、不写也行：
+
+**① 录制中按 F8**（或点右下角控制条上的「写说明 F8」）：鼠标旁边弹出一张便利贴，写完回车保存，按 Esc 或点别处等于跳过。
+
+![说明小窗](assets/说明小窗.png)
+
+小窗是非模态的，弹着也能继续点界面；它自己不会被截进下一张图里。还没截到第一步就先按 F8 也认，这句话会贴到接下来的第一步。
+
+**② 区域模式截完自动递到鼠标旁**（模式 2 / 模式 3）。不想每次都被问，就在主界面取消勾选「区域模式截完自动弹说明框」，之后只在按 F8 时才弹。
+
+**③ 停止后在「导出前清单」里逐条补**：左边点一步、右边写说明，还能 ▲▼ 调顺序、删掉误触的废步骤、看大图核对。
+
+![导出前清单](assets/导出前清单.png)
+
+- 有自定义说明就用你的话，没有就用自动解说，Word 里统一写成一行「操作解说：」
+- 想撤掉自己写的，点「恢复自动解说」
+- 导出后还能点主界面的「编辑说明并重新导出」再改再导，**不用重录**
+- 每场录制目录里另存一份 `steps.json`（步骤清单 + 说明），以后换措辞也能照着重出
+
+![主界面新增开关](assets/主界面_说明开关.png)
 
 ## 快速开始
 
@@ -173,6 +198,7 @@ python 步骤记录器.py
 
 | 键 | 作用 |
 |---|---|
+| `F8` | 给当前这一步写说明（还没截到第一步就先写，会贴到下一步） |
 | `F9` | 结束当前正在录的视频片段（没在录时 = 取消卡住的框选） |
 | `F10` | 结束整场录制并导出 Word |
 | `Esc` | 取消当前弹出的框选遮罩 / 截图或录像选择框 |
@@ -187,6 +213,7 @@ python 步骤记录器.py
     ├── step_2_2026-12-06 21-30-12.png
     ├── clip_20261206_213020_481203.mp4
     ├── clip_20261206_213020_key.png
+    ├── steps.json            步骤清单 + 你写的说明（留档用）
     └── 操作步骤教程_20261206_213045.docx
 ```
 
@@ -247,16 +274,33 @@ Word 里一步一个小标题、一张图、一段解说，图片按页面宽度
 仓库带了完整的自动化测试，都是真窗口、真鼠标、真按键，不是 mock：
 
 ```bash
+python tests\_notetest.py     # 说明功能 64 项（F8 小窗 / 清单窗 / Word 备注优先 / 跳过语义）
 python tests\_seltest.py      # 选区逻辑 32 项
 python tests\_dragtest.py     # 真鼠标框选 / 移动 8 项
 python tests\_edgetest.py     # 真鼠标拖角拖边 5 项
 python tests\_marktest.py     # 点击标注 20 项（单元 + 三种模式坐标对齐）
 python tests\_e2etest.py      # 端到端全流程 33 项
-python tests\_hotkeytest.py   # 快捷键与录音 24 项（含 F9 真停住、mp4 音轨校验）
+python tests\_hotkeytest.py   # 录音四选一 + 真实 F10 + F8/F9 链路 37 项
 ```
+
+合计 199 项，全绿才发版。
 
 跑之前建议清空 `输出\` 和 `选区尺寸.json`，避免上次的预设框干扰。
 
+## 更新日志
+
+**v1.1.0（2026-12-17）**
+
+- 新增：截图后可以写文字说明，和图片一起进 Word；**说明可写可不写，跳过不影响导出**
+- 新增：录制中 F8 / 控制条「写说明 F8」随处可写的非模态小窗（Enter 保存、Shift+Enter 换行、Esc 跳过，点别处自动存）
+- 新增：停止后的「导出前清单」——逐条补说明、▲▼ 调顺序、删误触废步骤、看大图核对，确认完再出 Word
+- 新增：主界面「编辑说明并重新导出」，不重录就能改措辞重出文档
+- 新增：`steps.json` 步骤清单留档
+- 修复：清单窗底栏（导出按钮）被内容挤出可视区
+- 修复：清单列表选中行与右侧正文错位
+- 修复：多一行开关后主界面底部按钮被切掉
+
+**v1.0.0（2026-12-06）**：首个开源版本，点击标注、四种录制模式、区域录屏与录音来源。
 ## 目录结构
 
 ```
@@ -279,10 +323,13 @@ windows-step-recorder/
 
 ## English
 
-**Windows Steps Recorder alternative** — an open-source screen capture + tutorial generator for Windows. It records each click automatically, draws an amber ring on the exact click position, and exports a ready-to-send Word document with screenshots and auto-generated descriptions. Supports region recording with microphone or system audio (WASAPI loopback), fixed-size capture regions for consistent screenshots, and UIA + OCR based click target recognition.
+**Windows Steps Recorder alternative** — an open-source screen capture + tutorial generator for Windows. It records each click automatically, draws an amber ring on the exact click position, and exports a ready-to-send Word document with screenshots and auto-generated descriptions. Supports optional per-step notes typed while recording (F8 sticky-note popup) or later in a pre-export checklist, region recording with microphone or system audio (WASAPI loopback), fixed-size capture regions for consistent screenshots, and UIA + OCR based click target recognition.
 
-Keywords: windows steps recorder alternative, psr.exe replacement, automatic screenshot tool, screen recorder, tutorial generator, word docx export, click highlight, ui automation, ocr, tkinter, python.
+Keywords: windows steps recorder alternative, psr.exe replacement, automatic screenshot tool, screen recorder, tutorial generator, word docx export, per-step notes, click highlight, ui automation, ocr, tkinter, python.
 
 ## License
 
 [MIT](LICENSE) © okfacai520
+
+
+
